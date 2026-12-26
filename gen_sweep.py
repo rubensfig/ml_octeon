@@ -13,21 +13,20 @@ Model families (all have the same shape class as the traffic models in the proje
   cnn1d            first-8-packet model: [N,3,1,8], conv 16 and 32 (1x3), avg pool, FC 32->5
 Weights are random (seeded): timing depends on shapes, not on training; parity is checked against fp32 references.
 
-Inputs come from the playground's synthetic traffic (bngml) so batches look like traffic, not noise:
+Inputs come from a small built-in traffic generator (self-contained; same idea as the playground's bngml) so
+batches look like traffic, not noise:
   Lucid: per flow, windows of n packets; features [t - t_first, size, up, iat, 0...] min-max scaled per feature.
-  mlp:   13 counter features from wp2 (flow counters at 1 s), standardised.
+  mlp:   13 counter features per flow (packets, bytes, rates, sizes per direction over the first second), standardised.
   cnn1d: first 8 packets (size, log iat, direction).
 
 usage: python3 gen_sweep.py [--quick]      (--quick: few sizes, for a first board run)
-needs: torch, onnx, onnxruntime, numpy; the playground (bngml.py, wp2.py) two folders up
+needs: torch, onnx, onnxruntime, numpy (no other files)
 """
 import argparse, os, sys, json
 from pathlib import Path
 import numpy as np, torch, torch.nn as nn, onnx, onnxruntime as ort
 
 HERE = Path(__file__).resolve().parent
-PLAY = HERE.parent.parent
-sys.path.insert(0, str(PLAY))
 
 ap = argparse.ArgumentParser(); ap.add_argument("--quick", action="store_true"); args = ap.parse_args()
 BATCHES = (1, 16, 64, 256) if not args.quick else (1, 64)
@@ -68,9 +67,32 @@ def macs(name, n=None, k=None, w=None):
     return 8 * (3 * 16 * 3 + 16 * 32 * 3) + 32 * 5
 
 
-# ---- inputs from synthetic traffic ----
-import bngml as B
-flows = B.generate(B.TrafficConfig(n_subscribers=200, flows_per_sub=8, seed=1))
+# ---- inputs from a small built-in traffic generator ----
+class Flow:
+    def __init__(s, t, size, up):
+        s.t, s.size, s.up, s.t0 = t, size, up, t[0]
+
+
+APPS = {  # mean packet size down/up (B), mean gap (s), share upstream, packets per flow (log-mean)
+    "voip": (200, 200, 0.02, 0.5, 6.0), "video": (1300, 120, 0.004, 0.1, 7.5), "web": (900, 300, 0.05, 0.3, 4.0),
+    "download": (1450, 80, 0.001, 0.05, 8.5), "gaming": (150, 120, 0.03, 0.45, 6.5), "iot": (120, 100, 1.0, 0.5, 2.5),
+}
+
+
+def make_flows(n=1600, seed=1):
+    r = np.random.default_rng(seed); out = []
+    names = list(APPS)
+    for i in range(n):
+        sd, su, gap, pup, lp = APPS[names[i % len(names)]]
+        k = int(np.clip(r.lognormal(lp, 0.8), 3, 20000))
+        up = r.random(k) < pup
+        size = np.where(up, r.normal(su, su * 0.3, k), r.normal(sd, sd * 0.2, k)).clip(60, 1500).astype(np.int32)
+        t = np.cumsum(r.exponential(gap, k)) + r.random() * 10
+        out.append(Flow(t, size, up))
+    return out
+
+
+flows = make_flows()
 
 
 def lucid_samples(n):
@@ -93,11 +115,17 @@ def lucid_samples(n):
 
 
 def mlp_samples():
-    import wp2
-    ctx = wp2.make_ctx(flows)
-    X = np.stack([wp2.obs_ctr(f, 1.0, ctx)[0] for f in flows[:NSAMP]]).astype(np.float32)
+    X = []
+    for f in flows[:NSAMP]:
+        m = f.t <= f.t0 + 1.0; t, sz, up = f.t[m], f.size[m].astype(float), f.up[m]
+        dur = max(t[-1] - t[0], 1e-3); feats = [dur]
+        for d in (~up, up):
+            p, b = d.sum(), sz[d].sum()
+            feats += [p, b, p / dur, b / dur, (b / p) if p else 0, sz[d].max() if p else 0]
+        X.append(feats)
+    X = np.log1p(np.array(X, np.float32))
     X = (X - X.mean(0)) / (X.std(0) + 1e-6)
-    return X[:, :, None, None]
+    return X[:, :, None, None].astype(np.float32)
 
 
 def cnn_samples():

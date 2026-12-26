@@ -5,8 +5,8 @@
 #
 #   cd ~/code/playground/lucid_batch
 #   python3 make_qdq.py onnx/*.onnx        # on the host first, for int8 (needs onnxruntime)
-#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/work -w /work mrvl-tvm ./compile_models.sh   # all models
-#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/work -w /work -e PRECS=fp16 -e TILES=8 \
+#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work mrvl-tvm ./compile_models.sh   # all models
+#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work -e PRECS=fp16 -e TILES=8 \
 #       -e MODELS="lucid_n10_k64_b01 lucid_n10_k64_b16" mrvl-tvm ./compile_models.sh
 #
 # Output per model: build/<name>/<name>.bin (MLIP binary for libmldpc/rte_mldev),
@@ -19,14 +19,24 @@ PRECS=${PRECS:-"fp16 int8"}
 MODE=${MODE:-hw}                 # hw: board binary; sim: run with tvmc run on mrvl-mlsim
 ARCH=${ARCH:-cn10ka}
 PIN=${PIN:-0}                    # -wb_pin_ocm; pinned models failed with -12 when OCM was full (BOARD_FACTS)
-MODELS=${MODELS:-$(cd onnx && ls *.onnx | sed 's/\.onnx$//')}
 
-if ! python3 -c "import tvm" 2>/dev/null; then
-  echo "compile_models.sh: no TVM in this python ($(command -v python3)). Run it inside the mrvl-tvm container:"
-  echo "  docker run --rm -u \$(id -u):\$(id -g) -v \$PWD:/work -w /work mrvl-tvm ./compile_models.sh"
+# with docker -u, HOME is often "/" (not writable); TVM's egg install needs a writable home to load
+[ -w "${HOME:-/}" ] || export HOME=/tmp
+if ! err=$(python3 -c "import tvm" 2>&1); then
+  echo "compile_models.sh: 'import tvm' failed in $(command -v python3):"
+  echo "$err" | tail -3 | sed 's/^/  /'
+  echo "Run it inside the mrvl-tvm container:"
+  echo "  docker run --rm -u \$(id -u):\$(id -g) -e HOME=/tmp -v \$PWD:/work -w /work mrvl-tvm ./compile_models.sh"
   echo "  (build the image once with: docker build -t mrvl-tvm docker/)"
   exit 1
 fi
+
+if [ ! -d onnx ] || [ -z "$(ls onnx/*.onnx 2>/dev/null)" ]; then
+  echo "compile_models.sh: no onnx/ models here. Generate them first on the host: python3 gen_sweep.py"
+  exit 1
+fi
+
+MODELS=${MODELS:-$(cd onnx && ls *.onnx | sed 's/\.onnx$//')}
 
 export TVM_CONFIGS_JSON_DIR=${TVM_CONFIGS_JSON_DIR:-/opt/mrvl/host/share/tvm/configs}
 export MRVL_SAVE_MODEL_BIN=1     # makes the compiler drop the .bin next to the module
