@@ -40,9 +40,12 @@ torch.manual_seed(0); rng = np.random.default_rng(0)
 
 class Lucid(nn.Module):
     def __init__(s, n, k, f=11):
-        super().__init__(); s.c = nn.Conv2d(1, k, (3, f)); s.f = nn.Linear(k, 1)
+        # the max over time is a MaxPool2d over the whole conv output (n-2 x 1), not torch.amax:
+        # amax exports as ReduceMax, which the MLIP does not run, so the compiler split the model
+        # into an MLIP region and an ARM region. Same numbers either way.
+        super().__init__(); s.c = nn.Conv2d(1, k, (3, f)); s.p = nn.MaxPool2d((n - 2, 1)); s.f = nn.Linear(k, 1)
     def forward(s, x):
-        return s.f(torch.amax(torch.relu(s.c(x)), dim=(2, 3)))
+        return s.f(torch.flatten(s.p(torch.relu(s.c(x))), 1))
 
 
 class MLP(nn.Module):
