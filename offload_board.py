@@ -43,34 +43,46 @@ print(J.round(3).to_string(index=False))
 
 J["family"] = J["name"].str.extract(r"^(lucid|mlp|cnn1d)")[0]
 L1 = J[J.family == "lucid"]                                      # panel a: Lucid only (families differ in cost per MAC)
-engb1 = full[(full.b == 1) & (full.tiles == 1) & (full.family == "lucid")].sort_values("macs")
-tb = eng[(eng.depth == 32) & (eng.family == "lucid") & (eng.tiles == eng.b)].groupby("b").inf_per_s.agg(["median", "min", "max"])
+from matplotlib.lines import Line2D
+J["family"] = J["name"].str.extract(r"^(lucid|mlp|cnn1d)")[0]
+L = J[J.family == "lucid"]; C = J[J.family == "cnn1d"]; Mm = J[J.family == "mlp"]   # families drawn apart (cost per MAC differs)
+tb = eng[(eng.depth == 32) & (eng.tiles == eng.b)].groupby(["family", "b"]).inf_per_s.median().unstack(0)
 x = tb.index.values
 kfmt = lambda v, _: f"{v/1e6:g}M" if v >= 1e6 else (f"{v/1e3:g}k" if v >= 1e3 else f"{v:g}")
-
 plt.rcParams.update({"font.size": 11, "axes.labelsize": 11, "axes.titlesize": 11, "legend.fontsize": 9,
                      "xtick.labelsize": 9, "ytick.labelsize": 9, "axes.spines.top": False, "axes.spines.right": False,
                      "legend.frameon": False, "axes.titleweight": "normal", "savefig.dpi": 400, "savefig.bbox": "tight"})
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(9.2, 4.4), layout="constrained", gridspec_kw=dict(width_ratios=[1.35, 1]))
-a1.plot(L1.macs, L1.arm_ns / 1e3, "o-", color="#C44E00", ms=5, lw=1.6, label="ARM core, C/NEON")
-a1.plot(engb1.macs, engb1.p50, "s", color="#4C4C4C", ms=4.5, mfc="white", mew=1.2, label="Engine, worker waits (latency)")
-a1.plot(engb1.macs, engb1.host_ns / 1e3, "^", color="#1F5FA8", ms=5, label="Engine, worker overlaps (host CPU)")
+ORG, GRY, BLU = "#C44E00", "#4C4C4C", "#1F5FA8"
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(9.2, 4.7), layout="constrained", gridspec_kw=dict(width_ratios=[1.35, 1]))
+a1.plot(L.macs, L.arm_ns / 1e3, "o-", color=ORG, ms=5, lw=1.6)
+a1.plot(L.macs, L.eng_lat_us, "o", color=GRY, ms=4.5, mfc="white", mew=1.2)
+a1.plot(L.macs, L.eng_host_ns / 1e3, "o", color=BLU, ms=4.5)
+a1.plot(Mm.macs, Mm.arm_ns / 1e3, "v--", color=ORG, ms=6, lw=1.2)          # MLP: no batch-1 engine run
+a1.plot(C.macs, C.arm_ns / 1e3, "D", color=ORG, ms=6.5)
+a1.plot(C.macs, C.eng_lat_us, "D", color=GRY, ms=6, mfc="white", mew=1.3)
+a1.plot(C.macs, C.eng_host_ns / 1e3, "D", color=BLU, ms=6)
 a1.set_xscale("log"); a1.set_yscale("log")
 a1.xaxis.set_major_formatter(FuncFormatter(kfmt)); a1.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
 a1.set_xlabel("Model size (multiply-adds per inference)"); a1.set_ylabel("ARM core time per inference (µs)")
-a1.set_title("Offload saves ARM time for every Lucid size", loc="left")
+a1.set_title("Batch 1: offload saves ARM time for each model", loc="left")
 a1.grid(True, which="major", color="#E5E5E5", lw=0.6); a1.set_axisbelow(True); a1.margins(0.06)
-a1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncols=2, handlelength=1.6)
+hs = [Line2D([], [], color=ORG, marker="o", lw=1.6, label="ARM core, C/NEON"),
+      Line2D([], [], color=GRY, marker="o", mfc="white", ls="none", label="Engine, worker waits"),
+      Line2D([], [], color=BLU, marker="o", ls="none", label="Engine, worker overlaps (host CPU)"),
+      Line2D([], [], color="#6B6B6B", marker="o", ls="none", label="Lucid (20 sizes)"),
+      Line2D([], [], color="#6B6B6B", marker="D", ls="none", label="1D-CNN"),
+      Line2D([], [], color="#6B6B6B", marker="v", ls="--", label="MLP (ARM only at batch 1)")]
+a1.legend(handles=hs, loc="upper center", bbox_to_anchor=(0.5, -0.19), ncols=2, handlelength=1.8)
 a1.text(-0.18, 1.02, "a", transform=a1.transAxes, fontweight="bold", fontsize=12)
-a2.errorbar(x, tb["median"], yerr=[tb["median"] - tb["min"], tb["max"] - tb["median"]], fmt="s-", color="#1F5FA8",
-            ms=5, lw=1.6, capsize=3, label="Engine, tiles = batch")
-a2.plot(x, tb["median"].iloc[0] * x, ls=":", color="#6B6B6B", lw=1.2, label="Perfect scaling from batch 1")
+for f, mk, ls, lab in (("lucid", "o", "-", "Lucid (median of 20)"), ("cnn1d", "D", "-", "1D-CNN"), ("mlp", "v", "--", "MLP (median of 4)")):
+    if f in tb:
+        y = tb[f].dropna(); a2.plot(y.index, y.values, marker=mk, ls=ls, color=BLU, ms=5.5, lw=1.5, label=lab)
 a2.set_xscale("log", base=2); a2.set_xticks(x); a2.set_xticklabels([str(int(v)) for v in x])
 a2.yaxis.set_major_formatter(FuncFormatter(kfmt)); a2.set_ylim(0, None)
-a2.set_xlabel("Batch size (= tiles used)"); a2.set_ylabel("Inferences per second")
+a2.set_xlabel("Batch size (= tiles used)"); a2.set_ylabel("Engine inferences per second")
 a2.set_title("Batching across tiles adds throughput", loc="left")
 a2.grid(True, axis="y", color="#E5E5E5", lw=0.6); a2.set_axisbelow(True); a2.margins(x=0.08)
-a2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncols=1)
+a2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.19), ncols=1)
 a2.text(-0.18, 1.02, "b", transform=a2.transAxes, fontweight="bold", fontsize=12)
 fig.savefig(R / "offload_board.png"); plt.close(fig)
 print("wrote", R / "offload_map_board.csv", "and", R / "offload_board.png")

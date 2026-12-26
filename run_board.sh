@@ -10,7 +10,8 @@
 #
 # Knobs (environment): ML_BDF (ML engine PCI address, BOARD_FACTS: 0000:00:10.0), ML_DEVARGS (e.g. ",hw_queue_lock=1"),
 # LCORE (pinned core), GHZ (core clock; default from cpufreq), OPS, DEPTHS, LOAD_MODELS (models for the A5 load
-# sweep), RATES, TIMEOUTS, NEON_SECS, SKIP_ENGINE=1, SKIP_NEON=1, ORT=1 (also run armbench with ONNX Runtime;
+# sweep), RATES, TIMEOUTS, NEON_SECS, SKIP_ENGINE=1, SKIP_NEON=1, ONLY_MISSING=1 (run only builds/models not yet in
+# results/engine.csv or results/neon.csv, e.g. after an interrupted sweep), ORT=1 (also run armbench with ONNX Runtime;
 # needs python3 with onnxruntime and numpy on the board).
 set -u
 ML_BDF=${ML_BDF:-0000:00:10.0}; ML_DEVARGS=${ML_DEVARGS:-}; LCORE=${LCORE:-2}
@@ -25,6 +26,8 @@ lookup() { awk -F, -v m="$1" -v c="$2" 'NR==1{for(i=1;i<=NF;i++)h[$i]=i;next} $h
 
 [ "${SKIP_ENGINE:-0}" = 1 ] || for bin in build/*/*.bin; do
   n=$(basename "$bin" .bin)                       # <name>_<prec>_t<tiles>_b<batch>
+  # ONLY_MISSING=1: skip builds that already have a full-mode row in results/engine.csv
+  [ "${ONLY_MISSING:-0}" = 1 ] && [ -f "$OUT" ] && grep -q "^$n,full," "$OUT" && continue
   base=$(echo "$n" | sed -E 's/_(fp16|int8)_t[0-9]+_b([0-9]+)$//'); b=$(echo "$n" | sed -E 's/.*_b([0-9]+)$/\1/')
   key=${base}_b${b}; inp=inputs/$(lookup "$key" input); ref=ref/${key}.f32
   [ -f "$inp" ] || { echo "skip $n (no input for $key)"; continue; }
@@ -44,6 +47,7 @@ done
 if [ "${SKIP_NEON:-0}" != 1 ]; then
   [ -x "$NEONBENCH" ] || { echo "no neonbench: run cross_build.sh on the x86 host (or cc -O3 -mcpu=native neonbench.c -o neonbench -lm)"; exit 1; }
   tail -n +2 models.csv | while IFS=, read -r model input family name batch _ _ _ n k w _; do
+    [ "${ONLY_MISSING:-0}" = 1 ] && [ -f results/neon.csv ] && grep -q "^$model," results/neon.csv && continue
     case $family in lucid) a="--n $n --k $k";; mlp) a="--w $w";; *) a="";; esac
     $NEONBENCH --family $family $a --weights weights/$name.f32 --input inputs/$input --ref ref/$model.f32 \
       --batch $((10#$batch)) --secs $NEON_SECS --core $LCORE --label $model --csv results/neon.csv $G

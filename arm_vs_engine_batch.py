@@ -36,22 +36,27 @@ kfmt = lambda v, _: f"{v/1e6:g}M" if v >= 1e6 else (f"{v/1e3:g}k" if v >= 1e3 el
 plt.rcParams.update({"font.size": 11, "axes.labelsize": 11, "axes.titlesize": 11, "legend.fontsize": 10,
                      "xtick.labelsize": 9, "ytick.labelsize": 9, "axes.spines.top": False, "axes.spines.right": False,
                      "legend.frameon": False, "savefig.dpi": 400, "savefig.bbox": "tight"})
-blues = {1: "#4F8FC0", 2: "#2F6FAA", 4: "#1B4F8A", 8: "#08306B"}; marks = {1: "o", 2: "s", 4: "^", 8: "D"}
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(9.2, 4.0), layout="constrained")
-SL = S[S["name"].str.startswith("lucid")]                     # lines: Lucid only (families differ in cost per MAC)
-for bb, g in SL.groupby("b"):
-    g = g.sort_values("macs")
-    a1.plot(g.macs, g.ratio_block, marker=marks[bb], color=blues[bb], ms=4.5, lw=1.3, label=f"batch {bb}")
-    a2.plot(g.macs, g.cores_to_match, marker=marks[bb], color=blues[bb], ms=4.5, lw=1.3, label=f"batch {bb}")
-for ax in (a1, a2):
+from matplotlib.lines import Line2D
+S["family"] = S["name"].str.extract(r"^(lucid|mlp|cnn1d)")[0]
+blues = {1: "#4F8FC0", 2: "#2F6FAA", 4: "#1B4F8A", 8: "#08306B"}
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(9.2, 4.4), layout="constrained")
+for ax, col in ((a1, "ratio_block"), (a2, "cores_to_match")):
+    for bb in (1, 2, 4, 8):                                     # colour = batch, marker = family
+        l = S[(S.family == "lucid") & (S.b == bb)].sort_values("macs"); ax.plot(l.macs, l[col], "o-", color=blues[bb], ms=3.8, lw=1.2)
+        m = S[(S.family == "mlp") & (S.b == bb)].sort_values("macs")
+        if len(m): ax.plot(m.macs, m[col], "v--", color=blues[bb], ms=6, lw=1.2)
+        c = S[(S.family == "cnn1d") & (S.b == bb)]; ax.plot(c.macs, c[col], "D", color=blues[bb], ms=6.5, mec="white", mew=0.6)
     ax.set_xscale("log"); ax.set_yscale("log")
     ax.xaxis.set_major_formatter(FuncFormatter(kfmt)); ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.axhline(1, color="#6B6B6B", lw=1, ls=":")
-    ax.grid(True, which="major", color="#E5E5E5", lw=0.6); ax.set_axisbelow(True); ax.margins(0.06)
+    ax.axhline(1, color="#6B6B6B", lw=1, ls=":"); ax.grid(True, which="major", color="#E5E5E5", lw=0.6); ax.set_axisbelow(True); ax.margins(0.06)
     ax.set_xlabel("Model size (multiply-adds per inference)")
 a1.set_ylabel("ARM time / engine latency per inference"); a1.set_title("Waiting for the engine pays above 1", loc="left")
 a2.set_ylabel("ARM cores to match engine rate"); a2.set_title("Engine rate in ARM cores (tiles = batch)", loc="left")
-h, l = a1.get_legend_handles_labels(); fig.legend(h, l, loc="outside lower center", ncols=4)
+h = [Line2D([], [], color=blues[bb], lw=2.5, label=f"batch {bb}") for bb in (1, 2, 4, 8)] + [
+     Line2D([], [], color="#6B6B6B", marker="o", ls="-", label="Lucid"),
+     Line2D([], [], color="#6B6B6B", marker="v", ls="--", label="MLP"),
+     Line2D([], [], color="#6B6B6B", marker="D", ls="none", label="1D-CNN")]
+fig.legend(handles=h, loc="outside lower center", ncols=7, handlelength=1.6, columnspacing=1.2)
 a1.text(-0.16, 1.02, "a", transform=a1.transAxes, fontweight="bold", fontsize=12)
 a2.text(-0.16, 1.02, "b", transform=a2.transAxes, fontweight="bold", fontsize=12)
 fig.savefig(R / "arm_vs_engine_batch.png"); plt.close(fig)
