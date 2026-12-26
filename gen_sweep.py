@@ -29,7 +29,7 @@ import numpy as np, torch, torch.nn as nn, onnx, onnxruntime as ort
 HERE = Path(__file__).resolve().parent
 
 ap = argparse.ArgumentParser(); ap.add_argument("--quick", action="store_true"); args = ap.parse_args()
-BATCHES = (1, 16, 64, 256) if not args.quick else (1, 64)
+BATCHES = (1, 2, 4, 8) if not args.quick else (1, 8)   # mrvl-tmlc: batch_size <= 8; bigger batches = several ops per enqueue burst (mlbench --depth)
 LUCID_N = (10, 20, 50, 100) if not args.quick else (10, 50)
 LUCID_K = (8, 16, 32, 64, 128) if not args.quick else (16, 64)
 MLP_W = (32, 64, 128, 256) if not args.quick else (32, 128)

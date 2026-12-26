@@ -7,7 +7,7 @@
 #   python3 make_qdq.py onnx/*.onnx        # on the host first, for int8 (needs onnxruntime)
 #   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work mrvl-tvm ./compile_models.sh   # all models
 #   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work -e PRECS=fp16 -e TILES=8 \
-#       -e MODELS="lucid_n10_k64_b01 lucid_n10_k64_b16" mrvl-tvm ./compile_models.sh
+#       -e MODELS="lucid_n10_k64_b01 lucid_n10_k64_b08" mrvl-tvm ./compile_models.sh
 #
 # Output per model: build/<name>/<name>.bin (MLIP binary for libmldpc/rte_mldev),
 #                   build/<name>/<name>.tar (TVM module), build/<name>/compile.log,
