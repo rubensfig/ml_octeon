@@ -1,0 +1,67 @@
+"""Track A: turn engine (mlbench) and ARM (armbench) results into the offload map.
+
+    saved cycles per inference = ARM cycles per inference - host cycles per inference on the engine path
+    offload worth it <=> saved > 0, engine rate >= offered load, latency within the deadline
+
+Inputs:  results/engine.csv (mlbench, mode full; label = build name <model>_<prec>_t<tiles>_b<batch>),
+         results/arm.csv (armbench), models.csv (gen_sweep)
+Outputs: results/offload_map.csv, results/offload_saved_cycles.png, results/offload_throughput.png
+usage:   python3 analyze.py [--deadline-us 1000] [--load 8000]
+"""
+import argparse, re
+from pathlib import Path
+import numpy as np, pandas as pd
+
+HERE = Path(__file__).resolve().parent
+ap = argparse.ArgumentParser(); ap.add_argument("--deadline-us", type=float, default=1000.0)
+ap.add_argument("--load", type=float, default=8000.0, help="offered inferences/s (BNG target 4-8k)")
+A = ap.parse_args()
+R = HERE / "results"
+meta = pd.read_csv(HERE / "models.csv")
+
+eng_p, arm_p = R / "engine.csv", R / "arm.csv"
+if not eng_p.exists() or not arm_p.exists():
+    raise SystemExit(f"need {eng_p} and {arm_p} (run run_board.sh and armbench.py on the board)")
+E = pd.read_csv(eng_p); E = E[E["mode"] == "full"].copy()
+pat = re.compile(r"(?P<name>.+)_(?P<prec>fp16|int8)_t(?P<tiles>\d+)_b(?P<b>\d+)$")
+parsed = E["label"].str.extract(pat)
+E = pd.concat([E, parsed], axis=1).dropna(subset=["name"])
+E["model"] = E["name"] + "_b" + E["b"]
+E = E.groupby(["model", "prec", "tiles"], as_index=False).agg(
+    eng_host_cyc_inf=("host_cyc_inf", "median"), eng_fill_cyc_inf=("fill_cyc_inf", "median"),
+    eng_inf_per_s=("inf_per_s", "median"), eng_lat_p99_us=("lat_p99_us", "median"), eng_err=("max_abs_err", "max"))
+Arm = pd.read_csv(arm_p)
+Arm1 = Arm[Arm.cores == 1].groupby("model", as_index=False).agg(arm_cyc_inf=("arm_cyc_inf", "median"),
+                                                                 arm_inf_per_s_core=("inf_per_s_per_core", "median"),
+                                                                 arm_lat_p99_us=("lat_p99_us", "median"))
+M = E.merge(Arm1, on="model").merge(meta[["model", "name", "family", "batch", "macs", "params"]], on="model")
+M["saved_cyc_inf"] = M["arm_cyc_inf"] - M["eng_host_cyc_inf"]
+M["arm_cores_needed"] = A.load / M["arm_inf_per_s_core"]
+M["engine_meets_load"] = M["eng_inf_per_s"] >= A.load
+M["engine_meets_deadline"] = M["eng_lat_p99_us"] <= A.deadline_us
+M["offload"] = (M["saved_cyc_inf"] > 0) & M["engine_meets_load"] & M["engine_meets_deadline"]
+M = M.sort_values(["family", "macs", "batch", "prec", "tiles"])
+M.to_csv(R / "offload_map.csv", index=False)
+print(M[["model", "prec", "tiles", "macs", "arm_cyc_inf", "eng_host_cyc_inf", "saved_cyc_inf", "eng_inf_per_s", "offload"]].to_string(index=False))
+
+import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False,
+                     "savefig.dpi": 300, "savefig.bbox": "tight"})
+sel = M[(M.prec == "fp16") & (M.tiles == M.tiles.max())]
+fig, ax = plt.subplots(figsize=(6, 4))
+for b, g in sel.groupby("batch"):
+    g = g.sort_values("macs")
+    ax.plot(g.macs, g.saved_cyc_inf, marker="o", label=f"batch {b}")
+ax.axhline(0, color="#6B6B6B", lw=1, ls=":")
+ax.set_xscale("log"); ax.set_xlabel("Model size (MACs per inference)"); ax.set_ylabel("ARM cycles saved per inference by offloading")
+ax.set_title("Offload pays above the dotted line", loc="left"); ax.legend()
+fig.savefig(R / "offload_saved_cycles.png"); plt.close(fig)
+fig, ax = plt.subplots(figsize=(6, 4))
+for b, g in sel.groupby("batch"):
+    g = g.sort_values("macs"); ax.plot(g.macs, g.eng_inf_per_s, marker="o", label=f"engine, batch {b}")
+a1 = M.drop_duplicates("name").sort_values("macs")
+ax.plot(a1.macs, a1.arm_inf_per_s_core, color="black", ls="--", marker="s", label="ARM, one core")
+ax.axhline(A.load, color="#6B6B6B", lw=1, ls=":")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("Model size (MACs per inference)"); ax.set_ylabel("Inferences per second")
+ax.legend(); fig.savefig(R / "offload_throughput.png"); plt.close(fig)
+print("wrote", R / "offload_map.csv")
