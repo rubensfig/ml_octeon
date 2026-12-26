@@ -4,8 +4,10 @@
 # run inside the mrvl-tvm container built from ~/code/octeon_ml/Dockerfile:
 #
 #   cd ~/code/playground/lucid_batch
-#   docker run --rm -v $PWD:/work mrvl-tvm ./compile_models.sh            # all models
-#   docker run --rm -v $PWD:/work -e MODELS="lucid_b01 lucid_b16" mrvl-tvm ./compile_models.sh
+#   python3 make_qdq.py onnx/*.onnx        # on the host first, for int8 (needs onnxruntime)
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/work -w /work mrvl-tvm ./compile_models.sh   # all models
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/work -w /work -e PRECS=fp16 -e TILES=8 \
+#       -e MODELS="lucid_n10_k64_b01 lucid_n10_k64_b16" mrvl-tvm ./compile_models.sh
 #
 # Output per model: build/<name>/<name>.bin (MLIP binary for libmldpc/rte_mldev),
 #                   build/<name>/<name>.tar (TVM module), build/<name>/compile.log,
@@ -19,6 +21,13 @@ ARCH=${ARCH:-cn10ka}
 PIN=${PIN:-0}                    # -wb_pin_ocm; pinned models failed with -12 when OCM was full (BOARD_FACTS)
 MODELS=${MODELS:-$(cd onnx && ls *.onnx | sed 's/\.onnx$//')}
 
+if ! python3 -c "import tvm" 2>/dev/null; then
+  echo "compile_models.sh: no TVM in this python ($(command -v python3)). Run it inside the mrvl-tvm container:"
+  echo "  docker run --rm -u \$(id -u):\$(id -g) -v \$PWD:/work -w /work mrvl-tvm ./compile_models.sh"
+  echo "  (build the image once with: docker build -t mrvl-tvm docker/)"
+  exit 1
+fi
+
 export TVM_CONFIGS_JSON_DIR=${TVM_CONFIGS_JSON_DIR:-/opt/mrvl/host/share/tvm/configs}
 export MRVL_SAVE_MODEL_BIN=1     # makes the compiler drop the .bin next to the module
 export TVM_NUM_THREADS=1
@@ -28,7 +37,13 @@ else
   LLVM=()                         # sim: host llvm, as in the notebook
 fi
 
-case " $PRECS " in *" int8 "*) [ -d onnx_qdq ] || python3 make_qdq.py onnx/*.onnx ;; esac
+case " $PRECS " in *" int8 "*)
+  if [ ! -d onnx_qdq ]; then
+    python3 -c "import onnxruntime.quantization" 2>/dev/null || {
+      echo "int8 needs onnx_qdq/: run 'python3 make_qdq.py onnx/*.onnx' on the host first, or use PRECS=fp16"; exit 1; }
+    python3 make_qdq.py onnx/*.onnx
+  fi ;;
+esac
 mkdir -p build; ok=0; bad=0
 for m in $MODELS; do
   base=${m%_b*}; b=${m##*_b}
