@@ -5,7 +5,7 @@
 
 | File | Step | Runs on |
 |---|---|---|
-| `gen_sweep.py` | models (Lucid size sweep n x k, MLP widths, 1D-CNN), batches 1/2/4/8 (the compiler takes batch_size <= 8), inputs from a built-in traffic generator, fp32 references; self-contained | x86 host (torch, onnx, onnxruntime) |
+| `gen_sweep.py` | models (Lucid size sweep n x k, MLP widths, 1D-CNN), batches 1/2/4/8 (the compiler takes batch_size <= 8 and needs tiles >= batch: one sample per tile), inputs from a built-in traffic generator, fp32 references; self-contained | x86 host (torch, onnx, onnxruntime) |
 | `docker/Dockerfile` | the `mrvl-tvm` image: Marvell TVM fork + MMLC compiler (self-contained, from ~/code/octeon_ml) | x86 host, `docker build -t mrvl-tvm docker/` |
 | `compile_models.sh`, `make_qdq.py`, `summarize_build.py` | compile every ONNX for MLIP (fp16/int8, 1/8 tiles), from `lucid_batch/` | x86 host, `mrvl-tvm` container |
 | `mlbench.c`, `build.sh` | A1 engine throughput (`--mode engine --depth D`), A2 host-cost breakdown (`--mode full`), A5 offered load (`--mode load --rate R --timeout-us T`) on rte_mldev, one pinned core | board (DPDK with cnxk ML) |

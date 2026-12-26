@@ -14,7 +14,7 @@
 #                   build/<name>/compiler_dir/* when the compiler writes stats (OCM use per tile).
 # Names follow the existing ml/models convention: <model>_<prec>_t<tiles>_b<batch>, e.g. lucid_fp16_t08_b16.
 set -u
-TILES=${TILES:-"1 8"}
+TILES=${TILES:-"1 8"}             # per model only values >= batch are used, and tiles = batch is added
 PRECS=${PRECS:-"fp16 int8"}
 MODE=${MODE:-hw}                 # hw: board binary; sim: run with tvmc run on mrvl-mlsim
 ARCH=${ARCH:-cn10ka}
@@ -61,7 +61,11 @@ for m in $MODELS; do
   base=${m%_b*}; b=${m##*_b}
   for p in $PRECS; do
     src=$PWD/onnx/$m.onnx; [ "$p" = int8 ] && src=$PWD/onnx_qdq/$m.onnx
-    for t in $TILES; do
+    # mrvl-tmlc maps one sample per tile: it needs tiles >= batch (and batch <= 8).
+    # Use the TILES values that are >= batch, plus tiles = batch itself.
+    bn=$((10#$b)); tl=""
+    for t in $TILES $bn; do [ "$t" -ge "$bn" ] && case " $tl " in *" $t "*) ;; *) tl="$tl $t";; esac; done
+    for t in $tl; do
       n=${base}_${p}_t$(printf %02d $t)_b$b; d=build/$n
       rm -rf $d; mkdir -p $d
       ( cd $d && python3 -m tvm.driver.tvmc compile \
