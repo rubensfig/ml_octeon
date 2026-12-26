@@ -18,7 +18,9 @@ TILES=${TILES:-"1 8"}
 PRECS=${PRECS:-"fp16 int8"}
 MODE=${MODE:-hw}                 # hw: board binary; sim: run with tvmc run on mrvl-mlsim
 ARCH=${ARCH:-cn10ka}
-PIN=${PIN:-0}                    # -wb_pin_ocm; pinned models failed with -12 when OCM was full (BOARD_FACTS)
+PIN=${PIN:-0}                    # 1: add -wb_pin_ocm=1 (pinned models failed with -12 when OCM was full, BOARD_FACTS);
+                                 # 0: leave the flag out (this compiler rejects -wb_pin_ocm=0)
+PINOPT=""; [ "$PIN" = 1 ] && PINOPT=" -wb_pin_ocm=1"
 
 # with docker -u, HOME is often "/" (not writable); TVM's egg install needs a writable home to load
 [ -w "${HOME:-/}" ] || export HOME=/tmp
@@ -65,7 +67,7 @@ for m in $MODELS; do
       ( cd $d && python3 -m tvm.driver.tvmc compile \
           --target="mrvl, llvm" \
           --target-mrvl-num_tiles $t \
-          --target-mrvl-mattr "$MODE -arch=$ARCH -quantize=$p -wb_pin_ocm=$PIN" \
+          --target-mrvl-mattr "$MODE -arch=$ARCH -quantize=$p$PINOPT" \
           "${LLVM[@]}" --output $n.tar "$src" ) > $d/compile.log 2>&1
       # the .bin lands in bin_tvmgen_mrvl_main_0/ (SDK 25.08) or bin_model_0/ (later SDKs)
       bin=$(find $d -path '*bin_*' -name '*.bin' | head -1)
