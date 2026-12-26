@@ -56,4 +56,6 @@ fi
 if [ "${ORT:-0}" = 1 ]; then
   python3 armbench.py --cores 1 2 4 --secs 3 --csv results/arm.csv ${GHZ:+--ghz $GHZ}
 fi
-python3 analyze.py --load 8000 --deadline-us 1000
+# offload map and figures (need python3 with pandas and matplotlib; else copy results/ to a host and run them there)
+python3 analyze.py --load 16000 ${GHZ:+--ghz $GHZ} || echo "analyze.py failed: run it on a host with pandas"
+python3 offload_board.py && python3 arm_vs_engine_batch.py || echo "figure scripts need matplotlib: run them on a host"
