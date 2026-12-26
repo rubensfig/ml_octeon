@@ -11,7 +11,7 @@
  * fp32 reference (max abs error), when --ref is given.
  *
  * usage: mlbench <EAL args> -- --model m.bin --input in.f32 [--ref ref.f32] [--mode engine|full|load]
- *        [--ops N] [--depth D] [--rate R] [--timeout-us T] [--secs S] [--label L] [--csv out.csv]
+ *        [--ops N] [--depth D] [--rate R] [--timeout-us T] [--secs S] [--label L] [--csv out.csv] [--ghz G]
  */
 #include <errno.h>
 #include <getopt.h>
@@ -50,7 +50,7 @@ struct slot {
 
 static struct {
 	const char *model, *input, *ref, *mode, *label, *csv;
-	uint64_t ops; uint32_t depth; double rate, timeout_us, secs;
+	uint64_t ops; uint32_t depth; double rate, timeout_us, secs, ghz;
 } opt = { .mode = "full", .label = "", .csv = "mlbench.csv", .ops = 20000, .depth = 1,
 	  .rate = 4000, .timeout_us = 1000, .secs = 10 };
 
@@ -63,6 +63,21 @@ static uint64_t inp_qsize, out_qsize;
 static float *samples; static uint64_t nsamples, next_sample;
 static struct slot slots[MAX_SLOTS];
 static double *lat; static uint64_t nlat;
+
+/* core clock in GHz: --ghz, else cpufreq of this core. rte_rdtsc on arm64 reads the generic timer (fixed frequency,
+ * often 100 MHz-1 GHz), not core cycles, so tick counts are converted: core cycles = ticks x core_hz / tsc_hz. */
+static double core_ghz(void)
+{
+	if (opt.ghz > 0) return opt.ghz;
+	char p[128]; const char *n[] = { "cpuinfo_cur_freq", "scaling_cur_freq", "cpuinfo_max_freq" };
+	for (unsigned i = 0; i < 3; i++) {
+		snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%u/cpufreq/%s", rte_lcore_id(), n[i]);
+		FILE *f = fopen(p, "r"); long khz;
+		if (f && fscanf(f, "%ld", &khz) == 1 && khz > 0) { fclose(f); return khz / 1e6; }
+		if (f) fclose(f);
+	}
+	return 0;
+}
 
 static void die(const char *m, int rc) { fprintf(stderr, "mlbench: %s (%d: %s)\n", m, rc, strerror(rc < 0 ? -rc : rc)); exit(1); }
 
@@ -140,7 +155,7 @@ int main(int argc, char **argv)
 	if (rc < 0) die("EAL", rc);
 	argc -= rc; argv += rc;
 	static struct option lo[] = { {"model",1,0,'m'}, {"input",1,0,'i'}, {"ref",1,0,'r'}, {"mode",1,0,'M'}, {"ops",1,0,'n'},
-		{"depth",1,0,'d'}, {"rate",1,0,'R'}, {"timeout-us",1,0,'T'}, {"secs",1,0,'s'}, {"label",1,0,'l'}, {"csv",1,0,'o'}, {0,0,0,0} };
+		{"depth",1,0,'d'}, {"rate",1,0,'R'}, {"timeout-us",1,0,'T'}, {"secs",1,0,'s'}, {"label",1,0,'l'}, {"csv",1,0,'o'}, {"ghz",1,0,'g'}, {0,0,0,0} };
 	int c;
 	while ((c = getopt_long(argc, argv, "", lo, NULL)) != -1) switch (c) {
 		case 'm': opt.model = optarg; break;      case 'i': opt.input = optarg; break;
@@ -148,7 +163,8 @@ int main(int argc, char **argv)
 		case 'n': opt.ops = strtoull(optarg, 0, 0); break; case 'd': opt.depth = atoi(optarg); break;
 		case 'R': opt.rate = atof(optarg); break; case 'T': opt.timeout_us = atof(optarg); break;
 		case 's': opt.secs = atof(optarg); break; case 'l': opt.label = optarg; break;
-		case 'o': opt.csv = optarg; break;        default: die("bad option", EINVAL);
+		case 'o': opt.csv = optarg; break;        case 'g': opt.ghz = atof(optarg); break;
+		default: die("bad option", EINVAL);
 	}
 	if (!opt.model || !opt.input) die("--model and --input are required", EINVAL);
 	if (opt.depth < 1 || opt.depth > MAX_SLOTS) die("depth 1..64", EINVAL);
@@ -303,20 +319,23 @@ int main(int argc, char **argv)
 		if (drops) fprintf(stderr, "mlbench: %" PRIu64 " arrivals dropped (pending queue full)\n", drops);
 	} else die("mode must be engine, full or load", EINVAL);
 
-	double ninf = (double)(real_inf ? real_inf : 1);
+	double ghz = core_ghz(), k = ghz > 0 ? ghz * 1e9 / hz : 1.0;   /* ticks -> core cycles (1.0: clock unknown, ticks kept) */
+	if (ghz <= 0) fprintf(stderr, "mlbench: core clock unknown, *_cyc_inf are timer ticks; pass --ghz\n");
+	double ninf = (double)(real_inf ? real_inf : 1) / k;
 	double host = (double)(c_q + c_enq + c_deq + c_dq) / ninf;
 	FILE *o = fopen(opt.csv, "a"); if (!o) die(opt.csv, errno);
 	fseek(o, 0, SEEK_END);
 	if (ftell(o) == 0)
 		fprintf(o, "label,mode,batch,depth,ops,inferences,wall_s,inf_per_s,lat_p50_us,lat_p99_us,fill_cyc_inf,q_cyc_inf,"
 			   "enq_cyc_inf,deq_cyc_inf,dq_cyc_inf,host_cyc_inf,wait_cyc_inf,rate_offered,timeout_us,pad_share,"
-			   "max_abs_err,tsc_hz,io_layout,inp_qsize,out_qsize\n");
-	fprintf(o, "%s,%s,%u,%u,%" PRIu64 ",%" PRIu64 ",%.6f,%.1f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.4f,%.6g,%.0f,%s,%" PRIu64 ",%" PRIu64 "\n",
+			   "max_abs_err,tsc_hz,io_layout,inp_qsize,out_qsize,ghz,host_ns_inf\n");
+	fprintf(o, "%s,%s,%u,%u,%" PRIu64 ",%" PRIu64 ",%.6f,%.1f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.4f,%.6g,%.0f,%s,%" PRIu64 ",%" PRIu64 ",%.3f,%.1f\n",
 		opt.label, opt.mode, batch, nslots, nops, real_inf, wall, real_inf / wall, pct(0.5), pct(0.99),
 		c_fill / ninf, c_q / ninf, c_enq / ninf, c_deq / ninf, c_dq / ninf, host, c_wait / ninf,
 		!strcmp(opt.mode, "load") ? opt.rate : 0.0, !strcmp(opt.mode, "load") ? opt.timeout_us : 0.0,
 		inferences ? (double)padded / inferences : 0.0, err, hz,
-		minfo.io_layout == RTE_ML_IO_LAYOUT_PACKED ? "packed" : "split", inp_qsize, out_qsize);
+		minfo.io_layout == RTE_ML_IO_LAYOUT_PACKED ? "packed" : "split", inp_qsize, out_qsize, ghz,
+		(double)(c_q + c_enq + c_deq + c_dq) / (double)(real_inf ? real_inf : 1) / hz * 1e9);
 	fclose(o);
 	printf("%s %s b=%u D=%u: %.0f inf/s, p50 %.1f us, p99 %.1f us, host %.0f cyc/inf, err %.3g\n",
 	       opt.label, opt.mode, batch, nslots, real_inf / wall, pct(0.5), pct(0.99), host, err);

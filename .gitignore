@@ -5,11 +5,16 @@ onnx/
 onnx_qdq/
 inputs/
 ref/
+weights/
 # compiled models from compile_models.sh (mrvl-tvm container)
 build/
+# cross-build (cross_build.sh): DPDK for arm64 and the board binaries
+.cross/
+bin/
 # board runs (mlbench, armbench, analyze)
 results/
 mlbench
+neonbench
 *.o
 # python / editor
 __pycache__/

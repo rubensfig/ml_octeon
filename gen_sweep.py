@@ -34,7 +34,7 @@ LUCID_N = (10, 20, 50, 100) if not args.quick else (10, 50)
 LUCID_K = (8, 16, 32, 64, 128) if not args.quick else (16, 64)
 MLP_W = (32, 64, 128, 256) if not args.quick else (32, 128)
 NSAMP = 4096
-for d in ("onnx", "inputs", "ref"): (HERE / d).mkdir(exist_ok=True)
+for d in ("onnx", "inputs", "ref", "weights"): (HERE / d).mkdir(exist_ok=True)
 torch.manual_seed(0); rng = np.random.default_rng(0)
 
 
@@ -154,6 +154,9 @@ def export(name, net, X, knobs, inp):
     if not (HERE / "inputs" / f"{inp}.f32").exists():
         X.astype(np.float32).tofile(HERE / "inputs" / f"{inp}.f32")
     nparams = int(sum(p.numel() for p in net.parameters()))
+    # weights for neonbench (C on the ARM): all tensors of state_dict, in its order, as raw fp32
+    np.concatenate([t.detach().numpy().ravel() for t in net.state_dict().values()]).astype(np.float32).tofile(
+        HERE / "weights" / f"{name}.f32")
     for b in BATCHES:
         p = HERE / "onnx" / f"{name}_b{b:02d}.onnx"
         x = torch.from_numpy(X[:b])
