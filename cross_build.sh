@@ -6,8 +6,8 @@
 #   bin/arm64/dpdk-test-mldev  DPDK's own ML test app, for a cross-check of mlbench
 #
 # Run inside the cross container (x86 host):
-#   docker build -t trackA-cross docker/cross/
-#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work trackA-cross ./cross_build.sh
+#   docker build -t tracka-cross docker/cross/
+#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work tracka-cross ./cross_build.sh
 # or directly on a host with gcc-aarch64-linux-gnu, meson, ninja and pyelftools.
 #
 # DPDK: built once into .cross/ (static, only the drivers mlbench needs, ~5-10 min), reused afterwards.
@@ -19,7 +19,7 @@ cd "$(dirname "$0")"
 DPDK_REF=${DPDK_REF:-v24.11}; CPU=${CPU:-neoverse-n2}; CC=${CROSS_CC:-aarch64-linux-gnu-gcc}
 X=$PWD/.cross; OUT=$PWD/bin/arm64
 if [ -n "${DPDK_SRC:-}" ]; then PREFIX=$X/dpdk-arm64-local; else PREFIX=$X/dpdk-arm64-${DPDK_REF#v}; fi
-command -v $CC >/dev/null || { echo "cross_build.sh: $CC not found (use the trackA-cross container: see the header)"; exit 1; }
+command -v $CC >/dev/null || { echo "cross_build.sh: $CC not found (use the tracka-cross container: see the header)"; exit 1; }
 mkdir -p "$X" "$OUT"
 
 # ---- DPDK for arm64 (static) ----

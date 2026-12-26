@@ -4,7 +4,7 @@
 #
 #   on the x86 host:  python3 gen_sweep.py && python3 make_qdq.py
 #                     docker run ... mrvl-tvm ./compile_models.sh       (models, see README)
-#                     docker run ... trackA-cross ./cross_build.sh      (bin/arm64/, see README)
+#                     docker run ... tracka-cross ./cross_build.sh      (bin/arm64/, see README)
 #   copy this folder to the board, then on the board:  sudo ./run_board.sh
 #   (binaries: bin/arm64/ from cross_build.sh; without it, ./build.sh on the board builds ./mlbench)
 #

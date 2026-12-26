@@ -10,7 +10,7 @@
 | `compile_models.sh`, `make_qdq.py`, `summarize_build.py` | compile every ONNX for MLIP (fp16/int8, 1/8 tiles), from `lucid_batch/` | x86 host, `mrvl-tvm` container |
 | `mlbench.c` | A1 engine throughput (`--mode engine --depth D`), A2 host-cost breakdown (`--mode full`), A5 offered load (`--mode load --rate R --timeout-us T`) on rte_mldev, one pinned core; cycles are core cycles (timer ticks x core clock / timer clock) | board |
 | `neonbench.c` | A3, the ARM baseline: the same models written in C (NEON intrinsics for dot products, Lucid vectorised over filters), one pinned core, output checked against the ONNX reference | board |
-| `docker/cross/Dockerfile`, `cross_build.sh` | cross-build static arm64 binaries on the x86 host: `bin/arm64/{mlbench,neonbench,dpdk-test-mldev}`, DPDK (static, cnxk ML driver) built once into `.cross/` | x86 host, `trackA-cross` container |
+| `docker/cross/Dockerfile`, `cross_build.sh` | cross-build static arm64 binaries on the x86 host: `bin/arm64/{mlbench,neonbench,dpdk-test-mldev}`, DPDK (static, cnxk ML driver) built once into `.cross/` | x86 host, `tracka-cross` container |
 | `build.sh` | alternative: build mlbench on the board against an installed DPDK | board |
 | `armbench.py` | A3 with ONNX Runtime from Python (optional, `ORT=1`): shows the framework cost next to the C baseline | board (python3, onnxruntime) |
 | `run_board.sh` | mlbench per compiled model, neonbench per model, optionally armbench, then `analyze.py` | board |
@@ -27,8 +27,8 @@
            # narrow with -e PRECS=fp16 -e TILES=8 -e MODELS="lucid_n10_k64_b01 lucid_n10_k64_b08"
 2. x86 host, cross-build the board programs (static, nothing to install on the board):
 
-       docker build -t trackA-cross docker/cross/          # once
-       docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work trackA-cross ./cross_build.sh
+       docker build -t tracka-cross docker/cross/          # once
+       docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work tracka-cross ./cross_build.sh
            # first run builds DPDK for arm64 into .cross/ (~5-10 min); then a few seconds
            # DPDK_REF=v24.11 (default, as the board tree) or v26.11; DPDK_SRC=/path to use a local (e.g. Marvell) tree
 3. copy the folder (with `bin/`, `build/`, `inputs/`, `ref/`, `weights/`, `models.csv`) to the board, then:

@@ -11,7 +11,9 @@
  *
  *   ./neonbench --family lucid --n 10 --k 64 --weights weights/lucid_n10_k64.f32 --input inputs/lucid_n10.f32 \
  *               --ref ref/lucid_n10_k64_b01.f32 --batch 1 --label lucid_n10_k64_b01 --csv results/neon.csv
- *   options: --secs S (default 2)  --core C (pin, default none)  --ghz G (core clock; default from sysfs)
+ *   options: --secs S (default 2)  --core C (pin, default none)  --ghz G (core clock; default from sysfs, else
+ *            measured with a dependent-add chain)
+ *   ./neonbench --clock    prints the measured core clock and exits
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -47,6 +49,27 @@ static int cmpd(const void *p, const void *q) { double x = *(const double *)p, y
 
 static inline uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
 
+/* Core clock from a chain of dependent register adds (x = x + x): each needs the previous result and takes one cycle
+ * on Neoverse N2 and on x86, so the chain runs at one add per cycle; loop counter and branch run alongside.
+ * (Not x = x + 1: recent x86 cores fold immediate adds in the renamer and run such chains faster than 1/cycle.) */
+__attribute__((noinline)) static double measure_ghz(void)
+{
+	uint64_t x = 1, best = UINT64_MAX; const uint64_t iters = 20000000;      /* x 16 adds = 320 M cycles */
+	for (int rep = 0; rep < 3; rep++) {
+		uint64_t t0 = now_ns();
+		for (uint64_t i = 0; i < iters; i++) {
+#if defined(__aarch64__)
+#define A1 "add %0, %0, %0\n\t"
+#else
+#define A1 "add %0, %0\n\t"
+#endif
+			__asm__ volatile(A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 : "+r"(x));
+		}
+		uint64_t dt = now_ns() - t0; if (dt < best) best = dt;
+	}
+	return (double)(iters * 16) / (double)best;                              /* adds per ns = GHz */
+}
+
 static double core_ghz(void)
 {
 	if (o.ghz > 0) return o.ghz;
@@ -61,7 +84,7 @@ static double core_ghz(void)
 		if (h && fscanf(h, "%ld", &khz) == 1 && khz > 0) { fclose(h); return khz / 1e6; }
 		if (h) fclose(h);
 	}
-	return 0; /* unknown: cycles column left at 0, pass --ghz */
+	return measure_ghz();   /* cpufreq not exposed (as on the CN106XX board): measure it */
 }
 
 /* ---------------- models (one sample; batch = loop) ---------------- */
@@ -166,6 +189,7 @@ static void cnn1d(const float *restrict x, float *restrict y)
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "--clock")) { printf("core clock %.3f GHz (dependent-add chain)\n", measure_ghz()); return 0; }
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
 		if (!v) { fprintf(stderr, "neonbench: %s needs a value\n", a); return 2; }

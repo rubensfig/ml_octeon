@@ -1,6 +1,6 @@
 # Cross toolchain for Track A: builds static arm64 (Octeon CN10K, Neoverse N2) binaries on an x86 host.
-#   docker build -t trackA-cross docker/cross/
-#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work trackA-cross ./cross_build.sh
+#   docker build -t tracka-cross docker/cross/
+#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work tracka-cross ./cross_build.sh
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
